@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#182522"/>
+      <stop offset="56%" stop-color="#0d1514"/>
+      <stop offset="100%" stop-color="#070b0b"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#d8b268" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#d8b268" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <circle cx="920" cy="315" r="240" fill="url(#glow)"/>
+  <g transform="translate(920 315)">
+    <circle r="190" fill="none" stroke="#d8b268" stroke-opacity="0.28" stroke-width="3"/>
+    <path d="M0-128 L72-20 H32 L88 62 H42 L98 130 H-98 L-42 62 H-88 L-32-20 H-72 Z" fill="#244f3b"/>
+    <circle cx="0" cy="-134" r="14" fill="#e6c47a"/>
+    <circle cx="-26" cy="-42" r="8" fill="#d8b268"/>
+    <circle cx="34" cy="18" r="9" fill="#b84435"/>
+    <circle cx="-42" cy="78" r="8" fill="#d8b268"/>
+    <circle cx="22" cy="86" r="8" fill="#e8e2d5"/>
+  </g>
+  <text x="92" y="250" fill="#f6f2e8" font-family="Georgia, serif" font-size="76" font-weight="500">Decoren su árbol</text>
+  <text x="92" y="334" fill="#d8b268" font-family="Georgia, serif" font-style="italic" font-size="76" font-weight="500">juntos en 3D.</text>
+  <text x="92" y="408" fill="#c8cfc9" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="28">Regalos secretos, Polaroids 3D y esfera de nieve interactiva.</text>
+  <text x="92" y="454" fill="#9fb0a8" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="24">Todo se abre el 25 de diciembre.</text>
+</svg>

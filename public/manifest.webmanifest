@@ -1,0 +1,18 @@
+{
+  "name": "Navidad — Árbol de Navidad 3D Colaborativo",
+  "short_name": "Navidad",
+  "description": "Decoren un árbol de Navidad 3D entre amigos, dejen regalos secretos y cuelguen sus fotos en Polaroids 3D. Todo se abre el 25 de diciembre.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070b0b",
+  "theme_color": "#070b0b",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

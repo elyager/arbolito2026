@@ -1,13 +1,40 @@
-// Subtle Web Audio API winter chime & ambient music-box synthesizer (zero external audio files needed)
+// Subtle Web Audio API winter chimes + lazy-loaded Public Domain Christmas instrumental playlist
+
+export interface MusicTrack {
+  readonly title: string;
+  readonly src: string;
+}
+
+const MUSIC_TRACKS: readonly MusicTrack[] = [
+  { title: 'Silent Nights', src: '/music/silent-nights.m4a' },
+  { title: 'O Holy Night', src: '/music/o-holy-night.m4a' },
+  { title: 'Christmas Prelude', src: '/music/christmas-prelude.m4a' },
+  { title: 'In the Bleak Midwinter', src: '/music/in-the-bleak-midwinter.m4a' },
+  { title: 'Pat-a-pan', src: '/music/pat-a-pan.m4a' },
+  { title: 'Le Divin Enfant', src: '/music/le-divin-enfant.m4a' },
+];
+
+const DEFAULT_VOLUME = 0.35;
+
+function shuffledIndices(length: number): number[] {
+  const order = Array.from({ length }, (_, i) => i);
+  for (let i = order.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
 
 class AtelierSound {
   private ctx: AudioContext | null = null;
+  private audio: HTMLAudioElement | null = null;
   private enabled = false;
-  private timer: number | null = null;
-  private step = 0;
-
-  // Warm pentatonic winter celesta notes (Hz)
-  private readonly notes = [523.25, 659.25, 783.99, 987.77, 880.0, 659.25, 587.33, 783.99];
+  private volume = DEFAULT_VOLUME;
+  private lastNonZeroVolume = DEFAULT_VOLUME;
+  private order: number[] = [];
+  private cursor = 0;
+  private consecutiveErrors = 0;
+  private listeners = new Set<(track: MusicTrack | null) => void>();
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -22,20 +49,108 @@ class AtelierSound {
     return this.ctx;
   }
 
+  private ensureAudio(): HTMLAudioElement | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.audio) {
+      const el = new Audio();
+      el.preload = 'none';
+      el.volume = this.volume;
+      el.addEventListener('ended', () => {
+        if (!this.enabled) return;
+        this.consecutiveErrors = 0;
+        this.advanceTrack();
+      });
+      el.addEventListener('error', () => {
+        if (!this.enabled) return;
+        this.consecutiveErrors += 1;
+        if (this.consecutiveErrors < MUSIC_TRACKS.length) {
+          this.advanceTrack();
+        }
+      });
+      this.audio = el;
+    }
+    return this.audio;
+  }
+
+  private notify(): void {
+    const track = this.getCurrentTrack();
+    for (const listener of this.listeners) {
+      listener(track);
+    }
+  }
+
+  public subscribe(listener: (track: MusicTrack | null) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public getVolume(): number {
+    return this.enabled ? this.volume : 0;
+  }
+
+  public setVolume(nextVolume: number): boolean {
+    const clamped = Math.max(0, Math.min(1, nextVolume));
+    this.volume = clamped;
+    if (clamped > 0) {
+      this.lastNonZeroVolume = clamped;
+    }
+    if (this.audio) {
+      this.audio.volume = clamped;
+    }
+
+    if (clamped === 0) {
+      if (this.enabled) {
+        this.enabled = false;
+        this.pauseMusic();
+        this.notify();
+      }
+      return false;
+    }
+
+    if (!this.enabled) {
+      this.enabled = true;
+      this.ensureContext();
+      this.startMusic();
+      this.notify();
+    }
+    return true;
+  }
+
+  public getCurrentTrack(): MusicTrack | null {
+    if (!this.enabled || this.order.length === 0) return null;
+    return MUSIC_TRACKS[this.order[this.cursor]] ?? null;
   }
 
   public toggle(): boolean {
     this.enabled = !this.enabled;
     if (this.enabled) {
+      if (this.volume === 0) {
+        this.volume = this.lastNonZeroVolume > 0 ? this.lastNonZeroVolume : DEFAULT_VOLUME;
+        if (this.audio) {
+          this.audio.volume = this.volume;
+        }
+      }
       this.ensureContext();
       this.playChime(783.99, 0.08);
-      this.startAmbient();
+      this.startMusic();
     } else {
-      this.stopAmbient();
+      this.pauseMusic();
     }
+    this.notify();
     return this.enabled;
+  }
+
+  public nextTrack(): MusicTrack | null {
+    if (!this.enabled) return null;
+    this.consecutiveErrors = 0;
+    this.advanceTrack();
+    return this.getCurrentTrack();
   }
 
   public playChime(freq = 880, gainPeak = 0.06): void {
@@ -57,8 +172,9 @@ class AtelierSound {
     const overGain = ctx.createGain();
     overGain.gain.setValueAtTime(0.18, now);
 
+    const scaledPeak = Math.max(0.001, gainPeak * Math.max(0.2, this.volume));
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(scaledPeak, now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.8);
 
     osc.connect(gain);
@@ -85,21 +201,48 @@ class AtelierSound {
     window.setTimeout(() => this.playChime(783.99, 0.05), 190);
   }
 
-  private startAmbient(): void {
-    this.stopAmbient();
-    this.timer = window.setInterval(() => {
-      if (!this.enabled) return;
-      const freq = this.notes[this.step % this.notes.length];
-      this.step += 1;
-      this.playChime(freq, 0.028);
-    }, 2400);
+  private startMusic(): void {
+    const audio = this.ensureAudio();
+    if (!audio) return;
+    this.consecutiveErrors = 0;
+    if (this.order.length === 0) {
+      this.order = shuffledIndices(MUSIC_TRACKS.length);
+      this.cursor = 0;
+      this.loadAndPlay(audio);
+      return;
+    }
+    if (!audio.src) {
+      this.loadAndPlay(audio);
+      return;
+    }
+    void audio.play().catch(() => {});
   }
 
-  private stopAmbient(): void {
-    if (this.timer !== null) {
-      window.clearInterval(this.timer);
-      this.timer = null;
+  private pauseMusic(): void {
+    this.audio?.pause();
+  }
+
+  private advanceTrack(): void {
+    const audio = this.ensureAudio();
+    if (!audio) return;
+    if (this.order.length === 0) {
+      this.order = shuffledIndices(MUSIC_TRACKS.length);
+      this.cursor = 0;
+    } else {
+      this.cursor = (this.cursor + 1) % this.order.length;
+      if (this.cursor === 0) {
+        this.order = shuffledIndices(MUSIC_TRACKS.length);
+      }
     }
+    this.loadAndPlay(audio);
+    this.notify();
+  }
+
+  private loadAndPlay(audio: HTMLAudioElement): void {
+    const track = MUSIC_TRACKS[this.order[this.cursor]];
+    if (!track) return;
+    audio.src = track.src;
+    void audio.play().catch(() => {});
   }
 }
 

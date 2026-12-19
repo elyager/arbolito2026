@@ -1,0 +1,35 @@
+{
+  "name": "arbolito-ornaments-api",
+  "main": "index.js",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "r2_buckets": [
+    {
+      "binding": "ORNAMENTS_BUCKET",
+      "bucket_name": "arbolito-ornaments"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "GENERATE_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 3,
+        "period": 60
+      }
+    }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://arbolito2026.elyager.com,https://arbolito2026.pages.dev",
+    "MAX_2D_TO_3D_PER_IP": "6"
+  }
+  // Optional vars (set in Cloudflare Dashboard or your local override, not committed):
+  // - CF_ACCESS_TEAM_DOMAIN (e.g. "https://your-team.cloudflareaccess.com")
+  // - CF_ACCESS_AUD (Cloudflare Access application AUD tag)
+  //
+  // Secrets (set via `wrangler secret put`, never committed):
+  // - REPLICATE_ARBOLITO
+  // - REPLICATE_WEBHOOK_SECRET
+  // - SKETCHFAB_API_TOKEN
+  // - TURNSTILE_SECRET_KEY
+}

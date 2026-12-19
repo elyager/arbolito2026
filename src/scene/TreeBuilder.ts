@@ -1,23 +1,22 @@
 import * as THREE from 'three';
 import {
+  CustomOrnament,
   FoliageStyle,
-  GiftItem,
-  GiftRibbon,
-  GiftWrap,
   LightsStyle,
   OrnamentsStyle,
   PolaroidPhoto,
   PotStyle,
   TreeConfig,
 } from '../types';
-import { createVolumetricBoughGeometry, getSpruceSprayTexture } from './FoliageTextures';
+import { getSharedBoughGeometry, getSpruceSprayTexture } from './FoliageTextures';
 import {
   getOuterFoliageRadiusAt,
+  getTreeRadiusAt,
+  seededRandom,
   TREE_BASE_RADIUS,
   TREE_BOTTOM_Y,
   TREE_HEIGHT,
   TREE_TOP_Y,
-  getTreeRadiusAt,
 } from './treeMath';
 
 const FOLIAGE_PALETTES: Record<FoliageStyle, { deep: string; mid: string; tip: string }> = {
@@ -26,30 +25,6 @@ const FOLIAGE_PALETTES: Record<FoliageStyle, { deep: string; mid: string; tip: s
   frosted: { deep: '#1e3833', mid: '#2f534c', tip: '#597c74' },
   cedar: { deep: '#102019', mid: '#1a3227', tip: '#2a4a3b' },
 };
-
-const WRAP_COLORS: Record<GiftWrap, { hex: string; roughness: number; metalness: number }> = {
-  linen: { hex: '#ece7dc', roughness: 0.9, metalness: 0.0 },
-  kraft: { hex: '#c8b294', roughness: 0.92, metalness: 0.0 },
-  spruce: { hex: '#1d3d30', roughness: 0.8, metalness: 0.04 },
-  crimson: { hex: '#9c3428', roughness: 0.72, metalness: 0.06 },
-  brass: { hex: '#c5a05d', roughness: 0.34, metalness: 0.72 },
-};
-
-const RIBBON_COLORS: Record<GiftRibbon, { hex: string; roughness: number; metalness: number }> = {
-  crimson: { hex: '#9e3326', roughness: 0.42, metalness: 0.12 },
-  brass: { hex: '#c49d56', roughness: 0.28, metalness: 0.8 },
-  cream: { hex: '#f4efe6', roughness: 0.52, metalness: 0.05 },
-  spruce: { hex: '#193529', roughness: 0.46, metalness: 0.08 },
-};
-
-function seededRandom(seed: number): () => number {
-  let s = seed % 2147483647;
-  if (s <= 0) s += 2147483646;
-  return () => {
-    s = (s * 16807) % 2147483647;
-    return (s - 1) / 2147483646;
-  };
-}
 
 function createGlowTexture(colorHex: string): THREE.CanvasTexture {
   const size = 128;
@@ -91,6 +66,8 @@ export interface BuiltTreeResult {
   hitMesh: THREE.Mesh;
   lightSprites: { sprite: THREE.Sprite; phase: number; baseScale: number; baseOpacity: number }[];
   topperGroup: THREE.Group;
+  baublesGroup: THREE.Group;
+  garlandGroup: THREE.Group;
 }
 
 function createWovenTexture(baseHex: string, threadHex: string): THREE.CanvasTexture {
@@ -188,7 +165,7 @@ function buildPlanter(pot: PotStyle): THREE.Group {
     roughness: 0.28,
     metalness: 0.86,
   });
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.442, 0.012, 10, 48), bandMat);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.442, 0.012, 8, 28), bandMat);
   band.rotation.x = Math.PI / 2;
   band.position.y = 0.45;
   group.add(band);
@@ -231,7 +208,11 @@ function shortestAngleDiff(a: number, b: number): number {
  * feathered needle-spray bough clusters arranged in natural staggered whorls, gently
  * parting boughs directly behind Polaroids so photos nestle closely with zero clipping.
  */
-function buildFoliage(config: TreeConfig, polaroids: PolaroidPhoto[]): { group: THREE.Group; anchors: BoughAnchor[] } {
+function buildFoliage(
+  config: TreeConfig,
+  polaroids: PolaroidPhoto[],
+  customOrnaments: CustomOrnament[]
+): { group: THREE.Group; anchors: BoughAnchor[] } {
   const group = new THREE.Group();
   const anchors: BoughAnchor[] = [];
   const palette = FOLIAGE_PALETTES[config.foliage];
@@ -249,7 +230,7 @@ function buildFoliage(config: TreeConfig, polaroids: PolaroidPhoto[]): { group: 
   group.add(core);
 
   // High-detail botanical spruce needle-spray instanced mesh
-  const boughGeo = createVolumetricBoughGeometry();
+  const boughGeo = getSharedBoughGeometry();
   const sprayTex = getSpruceSprayTexture(config.foliage, config.snow);
   const boughMat = new THREE.MeshStandardMaterial({
     map: sprayTex,
@@ -293,11 +274,17 @@ function buildFoliage(config: TreeConfig, polaroids: PolaroidPhoto[]): { group: 
       const outwardY = Math.atan2(Math.cos(angle), Math.sin(angle));
       const rot = new THREE.Euler(droop, outwardY, (rand() - 0.5) * 0.22, 'YXZ');
 
-      // Gently shorten boughs directly behind a Polaroid's photo face so the Polaroid nestles snugly
+      // Gently shorten boughs directly behind a Polaroid or custom 3D ornament so it nestles snugly
       let pocketScale = 1.0;
       for (const p of polaroids) {
         const dt = t - p.heightRatio;
         if (dt >= -0.14 && dt <= 0.04 && shortestAngleDiff(angle, p.angle) < 0.28) {
+          pocketScale = Math.min(pocketScale, 0.7);
+        }
+      }
+      for (const o of customOrnaments) {
+        const dt = t - o.heightRatio;
+        if (dt >= -0.14 && dt <= 0.04 && shortestAngleDiff(angle, o.angle) < 0.28) {
           pocketScale = Math.min(pocketScale, 0.7);
         }
       }
@@ -446,12 +433,11 @@ function buildTopper(topper: TreeConfig['topper']): THREE.Group {
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.04, 0.2, 16), brassMat);
     stem.position.y = -0.02;
     const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.1, 24, 24),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.SphereGeometry(0.1, 14, 12),
+      new THREE.MeshStandardMaterial({
         color: '#f5f0e5',
-        roughness: 0.16,
-        metalness: 0.12,
-        clearcoat: 0.92,
+        roughness: 0.14,
+        metalness: 0.16,
       })
     );
     bulb.position.y = 0.1;
@@ -500,74 +486,162 @@ function buildTopper(topper: TreeConfig['topper']): THREE.Group {
 
 function buildGarland(
   style: TreeConfig['garland'],
-  polaroids: PolaroidPhoto[]
+  polaroids: PolaroidPhoto[],
+  customOrnaments: CustomOrnament[]
 ): { group: THREE.Group; points: THREE.Vector3[] } {
   const group = new THREE.Group();
   const points: THREE.Vector3[] = [];
   if (style === 'none') return { group, points };
 
-  const turns = 4.4;
-  const samples = 190;
+  const turns = 4.6;
+  const swagsPerTurn = 5.5;
+  const samples = 220;
 
   for (let i = 0; i <= samples; i++) {
     const frac = i / samples;
-    const t = 0.09 + frac * 0.79;
+    const t = 0.09 + frac * 0.78;
     const angle = frac * Math.PI * 2 * turns;
-    const swoop = -Math.abs(Math.sin(frac * Math.PI * turns * 2.5)) * 0.065;
-    const y = TREE_BOTTOM_Y + t * TREE_HEIGHT + swoop;
+
+    // Natural catenary swag between branch anchor points
+    const swagWave = Math.abs(Math.sin(frac * Math.PI * turns * swagsPerTurn));
+    const droop = -Math.pow(swagWave, 1.35) * 0.078 * (1 - t * 0.42);
+    const y = TREE_BOTTOM_Y + t * TREE_HEIGHT + droop;
     const effT = Math.max(0.05, Math.min(0.95, (y - TREE_BOTTOM_Y) / TREE_HEIGHT));
 
-    // Tuck the garland cleanly behind any Polaroid so brass beads never cut across a photo face
+    // Tuck the garland cleanly behind any Polaroid or custom 3D ornament so it never cuts across it
     let tuckIn = 0;
     for (const p of polaroids) {
       const aDiff = shortestAngleDiff(angle, p.angle);
       const tDiff = Math.abs(effT - p.heightRatio);
       if (aDiff < 0.36 && tDiff < 0.15) {
         const w = (1 - aDiff / 0.36) * (1 - tDiff / 0.15);
-        tuckIn = Math.max(tuckIn, w * 0.19);
+        tuckIn = Math.max(tuckIn, w * 0.18);
+      }
+    }
+    for (const o of customOrnaments) {
+      const aDiff = shortestAngleDiff(angle, o.angle);
+      const tDiff = Math.abs(effT - o.heightRatio);
+      if (aDiff < 0.34 && tDiff < 0.14) {
+        const w = (1 - aDiff / 0.34) * (1 - tDiff / 0.14);
+        tuckIn = Math.max(tuckIn, w * 0.18);
       }
     }
 
-    const r = getOuterFoliageRadiusAt(effT) - 0.035 - tuckIn;
+    // Weave organically IN and OUT between branches:
+    // - At branch anchor points (swagWave ≈ 0), dip deeper inside the pine boughs
+    // - Across the middle of each swag (swagWave ≈ 1), rest snugly right on the outer needles
+    const scaleWithHeight = 1 - effT * 0.42;
+    const branchNestle = (swagWave - 0.62) * 0.105 * scaleWithHeight;
+    const organicWobble = Math.sin(angle * 3.7 + frac * 11.3) * 0.018 * scaleWithHeight;
+    const r = Math.max(
+      0.08,
+      getTreeRadiusAt(effT) + 0.03 * scaleWithHeight + branchNestle + organicWobble - tuckIn
+    );
     points.push(new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r));
   }
 
   const curve = new THREE.CatmullRomCurve3(points);
 
   if (style === 'brass-beads') {
+    // Whisper-thin brass thread so the beads read as a real strung garland, not a rigid wire
     const wireMat = new THREE.MeshStandardMaterial({
-      color: '#a88442',
-      roughness: 0.34,
+      color: '#9b7838',
+      roughness: 0.38,
       metalness: 0.85,
     });
-    const wireMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 160, 0.0045, 6, false), wireMat);
+    const wireMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 220, 0.0022, 5, false), wireMat);
     group.add(wireMesh);
 
-    const beadGeo = new THREE.SphereGeometry(0.022, 12, 12);
+    // Dense, tightly-strung artisan pearl & brass bead strand
+    const beadCount = 560;
+    const beadPts = curve.getSpacedPoints(beadCount);
+    const beadGeo = new THREE.SphereGeometry(0.0155, 10, 10);
     const beadMat = new THREE.MeshStandardMaterial({
-      color: '#d4b064',
-      roughness: 0.24,
+      color: '#ffffff',
+      roughness: 0.22,
       metalness: 0.9,
     });
-    const inst = new THREE.InstancedMesh(beadGeo, beadMat, points.length);
+    const inst = new THREE.InstancedMesh(beadGeo, beadMat, beadPts.length);
     const dummy = new THREE.Object3D();
-    points.forEach((p, i) => {
+    const goldBright = new THREE.Color('#e3c378');
+    const goldWarm = new THREE.Color('#c8a052');
+    const pearlChampagne = new THREE.Color('#efe4cb');
+
+    beadPts.forEach((p, i) => {
       dummy.position.copy(p);
-      dummy.scale.setScalar(i % 3 === 0 ? 1.25 : 0.75);
+      // Classic boutique rhythm: statement pearl, small spacer, medium bead, small spacer
+      const mod = i % 4;
+      const s = mod === 0 ? 1.28 : mod === 2 ? 0.92 : 0.62;
+      dummy.scale.setScalar(s);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
+      inst.setColorAt(i, mod === 0 ? pearlChampagne : mod === 2 ? goldBright : goldWarm);
     });
     inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     group.add(inst);
   } else if (style === 'ribbon') {
-    const tubeGeo = new THREE.TubeGeometry(curve, 160, 0.028, 8, false);
-    const ribbonMat = new THREE.MeshPhysicalMaterial({
-      color: '#9e3326',
-      roughness: 0.44,
-      metalness: 0.1,
-      clearcoat: 0.25,
+    // Real flat, softly-flowing satin/velvet ribbon strip weaving through the boughs
+    const segs = 280;
+    const ribbonPts = curve.getSpacedPoints(segs);
+    const positions = new Float32Array((segs + 1) * 2 * 3);
+    const uvs = new Float32Array((segs + 1) * 2 * 2);
+    const indices: number[] = [];
+
+    const tangent = new THREE.Vector3();
+    const outward = new THREE.Vector3();
+    const binormal = new THREE.Vector3();
+
+    for (let i = 0; i <= segs; i++) {
+      const p = ribbonPts[i];
+      const frac = i / segs;
+      const pPrev = ribbonPts[Math.max(0, i - 1)];
+      const pNext = ribbonPts[Math.min(segs, i + 1)];
+      tangent.subVectors(pNext, pPrev).normalize();
+
+      // Outward radial normal with gentle organic ribbon twist
+      outward.set(p.x, 0.25, p.z).normalize();
+      binormal.crossVectors(tangent, outward).normalize();
+      const twist = Math.sin(frac * Math.PI * 18) * 0.24;
+      binormal.applyAxisAngle(tangent, twist);
+
+      const halfW = 0.036 * (1 - frac * 0.26);
+      const v0 = i * 6;
+      positions[v0] = p.x - binormal.x * halfW;
+      positions[v0 + 1] = p.y - binormal.y * halfW;
+      positions[v0 + 2] = p.z - binormal.z * halfW;
+      positions[v0 + 3] = p.x + binormal.x * halfW;
+      positions[v0 + 4] = p.y + binormal.y * halfW;
+      positions[v0 + 5] = p.z + binormal.z * halfW;
+
+      const u0 = i * 4;
+      uvs[u0] = frac * 24;
+      uvs[u0 + 1] = 0;
+      uvs[u0 + 2] = frac * 24;
+      uvs[u0 + 3] = 1;
+
+      if (i < segs) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const ribbonGeo = new THREE.BufferGeometry();
+    ribbonGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    ribbonGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    ribbonGeo.setIndex(indices);
+    ribbonGeo.computeVertexNormals();
+
+    const ribbonMat = new THREE.MeshStandardMaterial({
+      color: '#9e2e24',
+      roughness: 0.42,
+      metalness: 0.14,
+      side: THREE.DoubleSide,
     });
-    const mesh = new THREE.Mesh(tubeGeo, ribbonMat);
+    const mesh = new THREE.Mesh(ribbonGeo, ribbonMat);
     mesh.castShadow = true;
     group.add(mesh);
   }
@@ -601,25 +675,26 @@ function createTeardropGeometry(): THREE.LatheGeometry {
     new THREE.Vector2(0.022, 0.088),
     new THREE.Vector2(0.0, 0.095),
   ];
-  return new THREE.LatheGeometry(pts, 24);
+  return new THREE.LatheGeometry(pts, 14);
 }
 
 function buildOrnaments(
   style: OrnamentsStyle,
   anchors: BoughAnchor[],
   garlandPoints: THREE.Vector3[],
-  polaroids: PolaroidPhoto[]
+  polaroids: PolaroidPhoto[],
+  customOrnaments: CustomOrnament[]
 ): THREE.Group {
   const group = new THREE.Group();
   if (style === 'none') return group;
 
   const rand = seededRandom(9931);
-  const sphereGeo = new THREE.SphereGeometry(0.076, 24, 24);
-  const onionGeo = new THREE.SphereGeometry(0.076, 24, 24);
+  const sphereGeo = new THREE.SphereGeometry(0.076, 14, 12);
+  const onionGeo = new THREE.SphereGeometry(0.076, 14, 12);
   onionGeo.scale(1.08, 0.88, 1.08);
   const dropGeo = createTeardropGeometry();
-  const capGeo = new THREE.CylinderGeometry(0.016, 0.022, 0.024, 12);
-  const hookGeo = new THREE.TorusGeometry(0.013, 0.003, 8, 16);
+  const capGeo = new THREE.CylinderGeometry(0.016, 0.022, 0.024, 8);
+  const hookGeo = new THREE.TorusGeometry(0.013, 0.003, 6, 10);
   const flutedBump = createFlutedBumpTexture();
 
   const brassMat = new THREE.MeshStandardMaterial({
@@ -634,33 +709,27 @@ function buildOrnaments(
     roughness: 0.26,
     metalness: 0.86,
   });
-  const champagneMat = new THREE.MeshPhysicalMaterial({
+  const champagneMat = new THREE.MeshStandardMaterial({
     color: '#e8d5b0',
-    roughness: 0.24,
-    metalness: 0.68,
-    clearcoat: 0.6,
+    roughness: 0.18,
+    metalness: 0.72,
   });
-  const ceramicMat = new THREE.MeshPhysicalMaterial({
+  const ceramicMat = new THREE.MeshStandardMaterial({
     color: '#f6f3eb',
-    roughness: 0.34,
-    metalness: 0.0,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.22,
+    roughness: 0.24,
+    metalness: 0.08,
   });
-  const flutedCeramicMat = new THREE.MeshPhysicalMaterial({
+  const flutedCeramicMat = new THREE.MeshStandardMaterial({
     color: '#efeae0',
     bumpMap: flutedBump,
     bumpScale: 0.014,
-    roughness: 0.42,
-    metalness: 0.0,
-    clearcoat: 0.38,
+    roughness: 0.34,
+    metalness: 0.06,
   });
-  const crimsonMat = new THREE.MeshPhysicalMaterial({
+  const crimsonMat = new THREE.MeshStandardMaterial({
     color: '#9e3326',
-    roughness: 0.18,
-    metalness: 0.16,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
+    roughness: 0.14,
+    metalness: 0.22,
   });
 
   const paletteByStyle: Record<Exclude<OrnamentsStyle, 'none'>, THREE.Material[]> = {
@@ -670,16 +739,27 @@ function buildOrnaments(
     ceramic: [ceramicMat, flutedCeramicMat, champagneMat],
   };
 
-  // Precompute 3D centers of Polaroids so ornaments stay clear of every photo frame
-  const polaroidZones = polaroids.map((p) => {
-    const t = Math.max(0.16, Math.min(0.82, p.heightRatio));
-    const r = getOuterFoliageRadiusAt(t) + 0.06;
-    const y = TREE_BOTTOM_Y + t * TREE_HEIGHT;
-    return {
-      center: new THREE.Vector3(Math.cos(p.angle) * r, y, Math.sin(p.angle) * r),
-      radius: 0.36 * p.scale,
-    };
-  });
+  // Precompute 3D centers of Polaroids and custom 3D ornaments so baubles stay clear of them
+  const polaroidZones = [
+    ...polaroids.map((p) => {
+      const t = Math.max(0.16, Math.min(0.82, p.heightRatio));
+      const r = getOuterFoliageRadiusAt(t) + 0.06;
+      const y = TREE_BOTTOM_Y + t * TREE_HEIGHT;
+      return {
+        center: new THREE.Vector3(Math.cos(p.angle) * r, y, Math.sin(p.angle) * r),
+        radius: 0.36 * p.scale,
+      };
+    }),
+    ...customOrnaments.map((o) => {
+      const t = Math.max(0.14, Math.min(0.84, o.heightRatio));
+      const r = getOuterFoliageRadiusAt(t) + 0.02;
+      const y = TREE_BOTTOM_Y + t * TREE_HEIGHT;
+      return {
+        center: new THREE.Vector3(Math.cos(o.angle) * r, y, Math.sin(o.angle) * r),
+        radius: 0.32 * o.scale,
+      };
+    }),
+  ];
 
   const mats = paletteByStyle[style];
   const placedCenters: THREE.Vector3[] = [];
@@ -729,6 +809,20 @@ function buildOrnaments(
 
     placedCenters.push(ballCenter);
 
+    // Top-hinged pivot right at the spruce branch tip so the cord + bauble swing & bounce realistically
+    const pivot = new THREE.Group();
+    pivot.position.copy(anchor.tip);
+    pivot.rotation.order = 'YXZ';
+    pivot.rotation.y = Math.atan2(anchor.tip.x, anchor.tip.z);
+
+    const swingGroup = new THREE.Group();
+    pivot.add(swingGroup);
+
+    // Visible delicate gold hanging string connecting the brass loop directly up into the branch tip
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0028, cordLength + 0.025, 6), cordMat);
+    cord.position.set(0, -cordLength * 0.5 + 0.008, 0);
+    swingGroup.add(cord);
+
     const ornament = new THREE.Group();
     const ball = new THREE.Mesh(geo, mats[placedIdx % mats.length]);
     const cap = new THREE.Mesh(capGeo, brassMat);
@@ -737,14 +831,20 @@ function buildOrnaments(
     hook.position.y = capY + 0.02;
 
     ornament.add(ball, cap, hook);
-    ornament.position.copy(ballCenter);
+    ornament.position.set(0, -cordLength - (capY + 0.018) * scale, 0);
     ornament.scale.setScalar(scale);
-    group.add(ornament);
+    swingGroup.add(ornament);
 
-    // Visible delicate gold hanging string connecting the brass loop directly up into the branch tip
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0028, cordLength + 0.025, 6), cordMat);
-    cord.position.set(anchor.tip.x, anchor.tip.y - cordLength * 0.5 + 0.008, anchor.tip.z);
-    group.add(cord);
+    pivot.userData.baubleId = `bauble-${placedIdx}`;
+    pivot.userData.swingTarget = swingGroup;
+    pivot.userData.basePosY = anchor.tip.y;
+    pivot.userData.baseRotX = 0;
+    pivot.userData.baseRotY = 0;
+    pivot.userData.baseRotZ = 0;
+    pivot.userData.baseScale = scale;
+    pivot.userData.phase = Math.abs(anchor.tip.x * 4.1 + anchor.tip.z * 3.7 + anchor.t * 9.3) % (Math.PI * 2);
+
+    group.add(pivot);
 
     placedIdx += 1;
   }
@@ -760,6 +860,14 @@ function buildLights(style: LightsStyle, anchors: BoughAnchor[]): {
   const sprites: { sprite: THREE.Sprite; phase: number; baseScale: number; baseOpacity: number }[] = [];
   if (style === 'off') return { group, sprites };
 
+  const multicolorPalette = [
+    { bulb: '#ff3b30', glow: 'rgba(255, 62, 52, 0.94)' }, // festive red
+    { bulb: '#2ecc52', glow: 'rgba(46, 208, 86, 0.94)' }, // emerald green
+    { bulb: '#ffd43b', glow: 'rgba(255, 214, 58, 0.95)' }, // warm yellow
+    { bulb: '#3898ff', glow: 'rgba(56, 152, 255, 0.94)' }, // sapphire blue
+    { bulb: '#ff8c2a', glow: 'rgba(255, 144, 44, 0.94)' }, // warm amber
+  ];
+
   const glowHex =
     style === 'candle'
       ? 'rgba(255, 178, 72, 0.92)'
@@ -768,23 +876,36 @@ function buildLights(style: LightsStyle, anchors: BoughAnchor[]): {
         : 'rgba(255, 210, 118, 0.92)';
   const bulbHex = style === 'candle' ? '#ffb752' : '#ffebb5';
 
-  const glowTex = createGlowTexture(glowHex);
-  const bulbGeo = new THREE.SphereGeometry(0.014, 8, 8);
-  const bulbMat = new THREE.MeshBasicMaterial({ color: bulbHex });
+  const bulbGeo = new THREE.SphereGeometry(style === 'multicolor' ? 0.016 : 0.014, 8, 8);
+  const singleGlowTex = style === 'multicolor' ? null : createGlowTexture(glowHex);
+  const bulbMat = new THREE.MeshBasicMaterial({ color: style === 'multicolor' ? '#ffffff' : bulbHex });
+  const multiGlowTexes =
+    style === 'multicolor'
+      ? multicolorPalette.map((c) => createGlowTexture(c.glow))
+      : [];
 
   // Place every micro-LED bulb directly ON real spruce bough twigs so zero lights float in empty air
   const targetCount = Math.min(96, anchors.length);
   const stride = Math.max(1, Math.floor(anchors.length / targetCount));
+  const bulbInstanced = new THREE.InstancedMesh(bulbGeo, bulbMat, targetCount);
+  const tmpMat = new THREE.Matrix4();
+  const tmpColor = new THREE.Color();
 
   for (let i = 0; i < targetCount; i++) {
     const anchor = anchors[(i * stride * 5 + 1) % anchors.length];
     const pos = anchor.mid.clone().lerp(anchor.tip, (i % 3) * 0.32);
 
-    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-    bulb.position.copy(pos);
-    group.add(bulb);
+    const colorIdx = i % multicolorPalette.length;
+    const glowTex = style === 'multicolor' ? multiGlowTexes[colorIdx] : singleGlowTex!;
 
-    const baseOpacity = style === 'candle' ? 0.82 : 0.88;
+    tmpMat.makeTranslation(pos.x, pos.y, pos.z);
+    bulbInstanced.setMatrixAt(i, tmpMat);
+    if (style === 'multicolor') {
+      tmpColor.set(multicolorPalette[colorIdx].bulb);
+      bulbInstanced.setColorAt(i, tmpColor);
+    }
+
+    const baseOpacity = style === 'candle' ? 0.82 : style === 'multicolor' ? 0.92 : 0.88;
     const spriteMat = new THREE.SpriteMaterial({
       map: glowTex,
       transparent: true,
@@ -794,7 +915,9 @@ function buildLights(style: LightsStyle, anchors: BoughAnchor[]): {
     });
     const sprite = new THREE.Sprite(spriteMat);
     sprite.position.copy(pos);
-    const baseScale = (style === 'twinkle' ? 0.2 : 0.17) * (0.85 + (i % 4) * 0.08);
+    const baseScale =
+      (style === 'twinkle' ? 0.2 : style === 'multicolor' ? 0.19 : 0.17) *
+      (0.85 + (i % 4) * 0.08);
     sprite.scale.setScalar(baseScale);
     group.add(sprite);
 
@@ -805,6 +928,9 @@ function buildLights(style: LightsStyle, anchors: BoughAnchor[]): {
       baseOpacity,
     });
   }
+  bulbInstanced.instanceMatrix.needsUpdate = true;
+  if (bulbInstanced.instanceColor) bulbInstanced.instanceColor.needsUpdate = true;
+  group.add(bulbInstanced);
 
   // Subtle warm internal canopy glow lights so brass ornaments & inner needles glow warmly
   const warmColor = style === 'candle' ? '#ffb454' : '#ffd285';
@@ -817,23 +943,29 @@ function buildLights(style: LightsStyle, anchors: BoughAnchor[]): {
   return { group, sprites };
 }
 
-export function buildTreeScene(config: TreeConfig, polaroids: PolaroidPhoto[] = []): BuiltTreeResult {
+export function buildTreeScene(
+  config: TreeConfig,
+  polaroids: PolaroidPhoto[] = [],
+  customOrnaments: CustomOrnament[] = []
+): BuiltTreeResult {
   const group = new THREE.Group();
 
   group.add(buildPlanter(config.pot));
 
-  const foliage = buildFoliage(config, polaroids);
+  const foliage = buildFoliage(config, polaroids, customOrnaments);
   group.add(foliage.group);
 
-  const garland = buildGarland(config.garland, polaroids);
+  const garland = buildGarland(config.garland, polaroids, customOrnaments);
   group.add(garland.group);
 
-  group.add(buildOrnaments(config.ornaments, foliage.anchors, garland.points, polaroids));
+  const baublesGroup = buildOrnaments(config.ornaments, foliage.anchors, garland.points, polaroids, customOrnaments);
+  group.add(baublesGroup);
 
   const lights = buildLights(config.lights, foliage.anchors);
   group.add(lights.group);
 
   const topperGroup = buildTopper(config.topper);
+  topperGroup.userData.basePosY = topperGroup.position.y;
   group.add(topperGroup);
 
   // Invisible smooth cone proxy matching outer foliage envelope for crisp drag-and-drop raycasting
@@ -848,82 +980,7 @@ export function buildTreeScene(config: TreeConfig, polaroids: PolaroidPhoto[] = 
     hitMesh,
     lightSprites: lights.sprites,
     topperGroup,
+    baublesGroup,
+    garlandGroup: garland.group,
   };
-}
-
-/**
- * Builds a tactile 3D wrapped gift box with crossed satin ribbons, bow loops, and a crimson wax seal.
- */
-export function buildGiftMesh(gift: GiftItem): THREE.Group {
-  const group = new THREE.Group();
-  group.userData = { kind: 'gift', giftId: gift.id };
-
-  const dims =
-    gift.shape === 'tall'
-      ? { w: 0.32, h: 0.44, d: 0.32 }
-      : gift.shape === 'wide'
-        ? { w: 0.46, h: 0.26, d: 0.34 }
-        : { w: 0.36, h: 0.34, d: 0.36 };
-
-  const wrapStyle = WRAP_COLORS[gift.wrap] ?? WRAP_COLORS.linen;
-  const ribbonStyle = RIBBON_COLORS[gift.ribbon] ?? RIBBON_COLORS.crimson;
-
-  const boxMat = new THREE.MeshStandardMaterial({
-    color: wrapStyle.hex,
-    roughness: wrapStyle.roughness,
-    metalness: wrapStyle.metalness,
-  });
-  const ribMat = new THREE.MeshStandardMaterial({
-    color: ribbonStyle.hex,
-    roughness: ribbonStyle.roughness,
-    metalness: ribbonStyle.metalness,
-  });
-
-  // Main gift box
-  const box = new THREE.Mesh(new THREE.BoxGeometry(dims.w, dims.h, dims.d), boxMat);
-  box.position.y = dims.h / 2;
-  box.castShadow = true;
-  box.receiveShadow = true;
-  box.userData = { kind: 'gift', giftId: gift.id };
-  group.add(box);
-
-  // Slight overhanging lid
-  const lid = new THREE.Mesh(new THREE.BoxGeometry(dims.w + 0.022, 0.055, dims.d + 0.022), boxMat);
-  lid.position.y = dims.h - 0.015;
-  lid.castShadow = true;
-  lid.userData = { kind: 'gift', giftId: gift.id };
-  group.add(lid);
-
-  // Crossed ribbons
-  const r1 = new THREE.Mesh(new THREE.BoxGeometry(dims.w + 0.028, dims.h + 0.02, 0.048), ribMat);
-  r1.position.y = dims.h / 2;
-  r1.userData = { kind: 'gift', giftId: gift.id };
-  const r2 = new THREE.Mesh(new THREE.BoxGeometry(0.048, dims.h + 0.02, dims.d + 0.028), ribMat);
-  r2.position.y = dims.h / 2;
-  r2.userData = { kind: 'gift', giftId: gift.id };
-  group.add(r1, r2);
-
-  // Bow loops on top
-  const loopGeo = new THREE.TorusGeometry(0.055, 0.016, 10, 20);
-  const b1 = new THREE.Mesh(loopGeo, ribMat);
-  b1.position.set(-0.048, dims.h + 0.04, 0);
-  b1.rotation.set(0.3, 0.25, 0.35);
-  const b2 = new THREE.Mesh(loopGeo, ribMat);
-  b2.position.set(0.048, dims.h + 0.04, 0);
-  b2.rotation.set(0.3, -0.25, -0.35);
-  group.add(b1, b2);
-
-  // Wax seal dot in the center of the bow
-  const seal = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.028, 0.028, 0.014, 16),
-    new THREE.MeshStandardMaterial({ color: '#9e3326', roughness: 0.45, metalness: 0.08 })
-  );
-  seal.position.set(0, dims.h + 0.032, 0);
-  group.add(seal);
-
-  // Position around the tree base
-  group.position.set(Math.cos(gift.angle) * gift.radius, 0, Math.sin(gift.angle) * gift.radius);
-  group.rotation.y = -gift.angle + 0.35;
-
-  return group;
 }
